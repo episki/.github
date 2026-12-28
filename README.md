@@ -30,4 +30,11 @@ jobs:
 - Call it from `pull_request_target`, not `pull_request`: a pull request could otherwise edit the gate that checks it.
 - Give the job only the two permissions above, and pass no secrets.
 
+| `copilot-review` | Meaning |
+| --- | --- |
+| pending | Copilot has not reviewed yet, or the pull request is a draft |
+| success | Copilot has reviewed, or the author is Dependabot |
+| failure | No review after 20 minutes: request one, then re-run the job |
+| error | The job broke: re-run it |
+
 The security rules this workflow must keep are at the top of [`review-gate.yml`](.github/workflows/review-gate.yml).
