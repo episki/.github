@@ -33,8 +33,8 @@ jobs:
 
 | `copilot-review` | Meaning |
 | --- | --- |
-| pending | Copilot has not reviewed yet, or the pull request is a draft |
-| success | Copilot has reviewed, or the author is Dependabot |
+| pending | Copilot has not reviewed yet, the pull request is a draft, or the run was cancelled or lost: re-run the job |
+| success | Copilot has reviewed, the author is Dependabot, or this is a merge queue run, whose pull request already passed |
 | failure | No review after 20 minutes: request one, then re-run the job |
 | error | The job broke: re-run it |
 
