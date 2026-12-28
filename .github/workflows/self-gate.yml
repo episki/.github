@@ -1,0 +1,18 @@
+name: self-gate
+
+# This repo's own PRs go through the gate too. pull_request_target runs main's
+# copy of both files, never the PR's.
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+
+permissions: {}
+
+jobs:
+  gate:
+    permissions:
+      pull-requests: read
+      statuses: write
+    uses: ./.github/workflows/review-gate.yml

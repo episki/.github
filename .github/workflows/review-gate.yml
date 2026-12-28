@@ -1,0 +1,120 @@
+name: review-gate
+
+# Reusable workflow: holds a PR until GitHub Copilot has reviewed it.
+#
+# Posts the commit status `copilot-review` on the PR's head commit: pending
+# until Copilot has reviewed the PR once (at any commit), then success. Make
+# that status a required check, and require review threads to be resolved.
+#
+# SECURITY. Callers run this on `pull_request_target`, so it holds a token that
+# can write commit statuses even for a PR from a fork. Keep all of these true:
+#   - It never checks out, downloads or runs anything from the PR.
+#   - It uses no third-party actions.
+#   - Event data reaches the script through `env` only, always quoted, never
+#     through an expression inside `run:`.
+#   - The job has `pull-requests: read` and `statuses: write`, nothing else,
+#     and reads no secret but the job's own GITHUB_TOKEN.
+#   - It refuses `pull_request`, where a PR could edit the calling workflow.
+# Callers pin this file to a full commit SHA.
+
+# Empty on purpose. GitHub refuses to start a called workflow whose top-level
+# block asks for a scope the calling job did not grant.
+permissions: {}
+
+on:
+  workflow_call:
+
+jobs:
+  wait-for-review:
+    name: wait for copilot-review
+    # An edit to the title or description changes nothing. A new base does: a
+    # stacked PR is retargeted when its parent merges.
+    if: github.event.action != 'edited' || github.event.changes.base != null
+    # On the job, so that a skipped run cannot cancel a wait in progress.
+    concurrency:
+      group: review-gate-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      pull-requests: read # list the PR's reviews
+      statuses: write # post copilot-review
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      EVENT_NAME: ${{ github.event_name }}
+      PR: ${{ github.event.pull_request.number }}
+      # The PR's head, or the merge queue's commit.
+      TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      AUTHOR: ${{ github.event.pull_request.user.login }}
+      DRAFT: ${{ github.event.pull_request.draft }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      CONTEXT: copilot-review
+      REVIEWER: copilot-pull-request-reviewer[bot]
+      WAIT_MINUTES: '20'
+    steps:
+      - name: Wait for Copilot's review of the PR
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Each call is capped at a minute, so a hung request cannot outlast
+          # the deadline below.
+          status() {
+            timeout 60 gh api "repos/$GH_REPO/statuses/$TARGET_SHA" -f state="$1" -f context="$CONTEXT" \
+              -f description="$2" -f target_url="$RUN_URL" >/dev/null
+          }
+
+          case "$EVENT_NAME" in
+            pull_request_target) ;;
+            merge_group)
+              status success "Merge queue: the PR's own gate already passed."
+              exit 0 ;;
+            *)
+              # No status: under any other event the caller's file may be the
+              # PR's own copy, so nothing here should vouch for the PR.
+              touch "$RUNNER_TEMP/gate-reported"
+              echo "::error::Call this workflow from pull_request_target or merge_group, not $EVENT_NAME."
+              exit 1 ;;
+          esac
+
+          # `[bot]` logins belong to GitHub Apps; a person cannot register one.
+          if [ "$AUTHOR" = 'dependabot[bot]' ]; then
+            status success "Dependabot PR: Copilot does not review these."
+            exit 0
+          fi
+          if [ "$DRAFT" = true ]; then
+            # Pending, not success: marking the draft ready keeps the same head.
+            status pending "Draft: waiting for Copilot once it is marked ready."
+            exit 0
+          fi
+
+          status pending "Waiting for Copilot's review of this PR."
+          deadline=$(( $(date +%s) + WAIT_MINUTES * 60 ))
+          while :; do
+            # A failed call (a 5xx, a rate limit) counts as "not yet".
+            n=$(timeout 60 gh api "repos/$GH_REPO/pulls/$PR/reviews" --paginate \
+                  --jq '[.[] | select(.user.login == env.REVIEWER and .user.type == "Bot")] | length' \
+                  2>/dev/null | awk '{ s += $1 } END { print s + 0 }') || n=0
+            if [ "${n:-0}" -gt 0 ]; then
+              status success "Copilot has reviewed this PR. Resolve its threads before merging."
+              exit 0
+            fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              status failure "No Copilot review after ${WAIT_MINUTES}m. Request it, then re-run."
+              touch "$RUNNER_TEMP/gate-reported"
+              echo "::error::Copilot has not reviewed PR #$PR after $WAIT_MINUTES minutes. Request it from the PR's Reviewers menu, then re-run this job."
+              exit 1
+            fi
+            echo "Waiting for Copilot's review of PR #$PR"
+            sleep 30
+          done
+
+      # A lost or cancelled run leaves the status pending, which keeps the
+      # merge blocked until the job is re-run.
+      - name: Report an errored gate
+        if: failure()
+        shell: bash
+        run: |
+          [ -f "$RUNNER_TEMP/gate-reported" ] && exit 0
+          timeout 60 gh api "repos/$GH_REPO/statuses/$TARGET_SHA" -f state=error -f context="$CONTEXT" \
+            -f description="The gate errored; re-run it." -f target_url="$RUN_URL" >/dev/null || true
