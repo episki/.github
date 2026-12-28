@@ -32,3 +32,23 @@ jobs:
           echo "${ACTIONLINT_SHA256}  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint" -color
+
+  # One check that stands for this workflow, under the same name in every
+  # episki repo, so an org ruleset can require it. It must always run and fail
+  # by itself: GitHub reads a skipped required check as passing.
+  ci-ok:
+    if: always()
+    needs: [check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every required job passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          bad="$(jq -r '[to_entries[] | select(.value.result != "success") | "\(.key): \(.value.result)"] | join(", ")' <<< "$NEEDS")"
+          if [ -n "$bad" ]; then
+            echo "::error::Not passing: $bad"
+            exit 1
+          fi
