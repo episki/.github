@@ -29,6 +29,7 @@ jobs:
 - Pin to a full commit SHA with the version in a comment. Dependabot keeps both current.
 - Call it from `pull_request_target`, not `pull_request`: a pull request could otherwise edit the gate that checks it.
 - Give the job only the two permissions above, and pass no secrets.
+- **Public repositories** need an Actions policy (Settings → Actions → Policies) that allows `pull_request_target`, limited to the calling workflow's file. GitHub blocks that event in public repositories by default, and the run ends in `startup_failure` without one.
 
 | `copilot-review` | Meaning |
 | --- | --- |
